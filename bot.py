@@ -4,10 +4,9 @@ from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-# Dados da sua Evolution API (configure nas Variáveis de Ambiente da Vercel)
-EVOLUTION_URL = os.environ.get("EVOLUTION_URL") # Ex: https://sua-evolution.com
-EVOLUTION_APIKEY = os.environ.get("EVOLUTION_APIKEY") # Sua Global API Key ou Token
-INSTANCE_NAME = os.environ.get("INSTANCE_NAME") # Nome da sua instância
+EVOLUTION_URL = (os.environ.get("EVOLUTION_URL") or "").rstrip("/")
+EVOLUTION_APIKEY = os.environ.get("EVOLUTION_APIKEY") or ""
+INSTANCE_NAME = os.environ.get("INSTANCE_NAME") or ""
 
 MENU_TEXTO = (
     "--------------------------------------\n"
@@ -25,13 +24,15 @@ def enviar_whatsapp(numero, texto):
     url = f"{EVOLUTION_URL}/message/sendText/{INSTANCE_NAME}"
     headers = {
         "apikey": EVOLUTION_APIKEY,
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "true"
     }
     payload = {
         "number": numero,
         "text": texto
     }
-    requests.post(url, json=payload, headers=headers)
+    resp = requests.post(url, json=payload, headers=headers, timeout=10)
+    print("Status envio Evolution:", resp.status_code, resp.text)
 
 @app.route("/", methods=["GET"])
 def home():
@@ -41,19 +42,27 @@ def home():
 def webhook():
     dados = request.get_json(silent=True) or {}
 
-    # Verifica se é uma mensagem recebida
     if dados.get("event") == "messages.upsert":
         data = dados.get("data", {})
         key = data.get("key", {})
 
-        # Ignora mensagens enviadas pelo próprio bot para não entrar em loop
         if key.get("fromMe"):
             return jsonify({"status": "ignored"}), 200
 
-        numero_cliente = key.get("remoteJid", "").split("@")[0]
-        msg_obj = data.get("message", {})
-        mensagem = msg_obj.get("conversation") or msg_obj.get("extendedTextMessage", {}).get("text", "")
-        mensagem = mensagem.strip()
+        remote_jid = key.get("remoteJid", "")
+        if "@g.us" in remote_jid:
+            return jsonify({"status": "group_ignored"}), 200
+
+        numero_cliente = remote_jid.split("@")[0]
+        msg_obj = data.get("message") or {}
+        mensagem = (
+            msg_obj.get("conversation")
+            or msg_obj.get("extendedTextMessage", {}).get("text")
+            or ""
+        ).strip()
+
+        if not mensagem:
+            return jsonify({"status": "empty_message"}), 200
 
         if mensagem.isdigit():
             num_chave = int(mensagem)
