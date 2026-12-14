@@ -1,45 +1,54 @@
-import time
+from flask import Flask, request, jsonify
 
-while True:
-    print ('--------------------------------------');
-    print ('1- Tabela de Valores');
-    print ('2- Consultar horários disponíveis');
-    print ('3- Agendar um horário');
-    print ('4- Endereço e formas de pagamento');
-    print ('5- Falar com atendente');
-    print ('0- Sair / Encerrar atendimento')
-    print ('--------------------------------------');
+app = Flask(__name__)
 
-    num_chave = int(input ('Digite o número da opção desejada: '));
+MENU_TEXTO = (
+    "--------------------------------------\n"
+    "1- Tabela de Valores\n"
+    "2- Consultar horários disponíveis\n"
+    "3- Agendar um horário\n"
+    "4- Endereço e formas de pagamento\n"
+    "5- Falar com atendente\n"
+    "0- Sair / Encerrar atendimento\n"
+    "--------------------------------------\n"
+    "Digite o número da opção desejada:"
+)
 
-    if num_chave == 1:
-        print ('''
-Pé e Mão 
-Alongamento em Gel
-''');
-        time.sleep(6);
+@app.route("/", methods=["GET"])
+def home():
+    return "Bot do Salão Marcielle Nascimento está online!"
 
-    elif num_chave == 2:
-        print ('Quinta: 14h e 16h \nSexta: 09h e 15h');
-        time.sleep(6);
+@app.route("/webhook", methods=["POST"])
+def webhook():
+    # Pega os dados enviados pela requisição (ex: Evolution API ou teste via Postman/Insomnia)
+    dados = request.get_json(silent=True) or {}
+    
+    # Tenta extrair a mensagem enviada pelo usuário (ajuste a chave conforme sua API)
+    mensagem = str(dados.get("mensagem", "")).strip()
 
-    elif num_chave == 3:
-        print ('agendado');
-        time.sleep(6);
+    # Verifica se o usuário digitou um número válido
+    if mensagem.isdigit():
+        num_chave = int(mensagem)
 
-    elif num_chave == 4:
-        print ('Salão Marcielle Nascimento \n dinheiro, cartão e pix');
-        time.sleep(6);
-
-    elif num_chave == 5:
-        print ('Em alguns minutos a Marcielle vai entrar em contato com você');
-        time.sleep(6);
-
-    elif num_chave == 0:
-        print ('Atendimento encerrado, até logo');
-        break;
-
+        if num_chave == 1:
+            resposta = "TABELA DE VALORES\n(Aqui será enviada a imagem/lista de preços)"
+        elif num_chave == 2:
+            resposta = "Horários disponíveis:\nQuinta: 14h e 16h\nSexta: 09h e 15h"
+        elif num_chave == 3:
+            resposta = "Agendado! Em breve confirmaremos os detalhes."
+        elif num_chave == 4:
+            resposta = "Salão Marcielle Nascimento\nFormas de pagamento: dinheiro, cartão e pix"
+        elif num_chave == 5:
+            resposta = "Em alguns minutos a Marcielle vai entrar em contato com você."
+        elif num_chave == 0:
+            resposta = "Atendimento encerrado, até logo!"
+        else:
+            resposta = (f"Você digitou uma opção inválida.\n\n{MENU_TEXTO}")
     else:
-        print ('Você digitou uma opção inválida');
+        # Se a pessoa mandou "Oi", "Olá" ou qualquer texto, envia o menu inicial
+        resposta = (f"Olá! Bem-vindo(a) ao Salão Marcielle Nascimento.\n\n{MENU_TEXTO}")
 
-time.sleep(2);
+    return jsonify({"resposta": resposta}), 200
+
+if __name__ == "__main__":
+    app.run(debug=True)
