@@ -1,4 +1,5 @@
 import os
+import base64
 import requests
 from flask import Flask, request, jsonify
 
@@ -9,8 +10,8 @@ EVOLUTION_URL = os.environ.get("EVOLUTION_URL", "").rstrip("/")
 EVOLUTION_APIKEY = os.environ.get("EVOLUTION_APIKEY", "")
 INSTANCE_NAME = os.environ.get("INSTANCE_NAME", "bot_teste")
 
-# Link público da sua imagem tabela.jpeg na Vercel
-URL_TABELA_VALORES = "https://vercel.app"
+# Caminho local da imagem dentro da pasta static
+CAMINHO_TABELA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "tabela.jpeg")
 
 # Memória temporária para evitar processar o mesmo ID de mensagem duas vezes
 mensagens_processadas = set()
@@ -27,27 +28,32 @@ def enviar_mensagem(numero, texto):
     }
     try:
         response = requests.post(url, json=payload, headers=headers, timeout=10)
+        print("Texto status:", response.status_code, response.text)
         return response.status_code, response.text
     except Exception as e:
         print(f"Erro ao enviar mensagem: {e}")
         return 500, str(e)
 
-def enviar_imagem(numero, url_imagem, legenda=""):
+def enviar_imagem_local(numero, caminho_arquivo, legenda=""):
     url = f"{EVOLUTION_URL}/message/sendMedia/{INSTANCE_NAME}"
     headers = {
         "apikey": EVOLUTION_APIKEY,
         "Content-Type": "application/json"
     }
-    payload = {
-        "number": numero,
-        "mediatype": "image",
-        "mimetype": "image/jpeg",
-        "caption": legenda,
-        "media": url_imagem,
-        "fileName": "tabela.jpeg"
-    }
     try:
-        response = requests.post(url, json=payload, headers=headers, timeout=15)
+        with open(caminho_arquivo, "rb") as img_file:
+            img_base64 = base64.b64encode(img_file.read()).decode("utf-8")
+
+        payload = {
+            "number": numero,
+            "mediatype": "image",
+            "mimetype": "image/jpeg",
+            "caption": legenda,
+            "media": img_base64,
+            "fileName": "tabela.jpeg"
+        }
+        response = requests.post(url, json=payload, headers=headers, timeout=20)
+        print("Imagem status:", response.status_code, response.text)
         return response.status_code, response.text
     except Exception as e:
         print(f"Erro ao enviar imagem: {e}")
@@ -108,7 +114,9 @@ def webhook():
             "💅 *Confira nossa tabela de serviços e valores!*\n\n"
             "Digite *2* para agendar seu horário ou *0* para voltar ao menu inicial."
         )
-        enviar_imagem(numero_cliente, URL_TABELA_VALORES, legenda_tabela)
+        status, resp = enviar_imagem_local(numero_cliente, CAMINHO_TABELA, legenda_tabela)
+        if status not in (200, 201):
+            enviar_mensagem(numero_cliente, f"Não foi possível carregar a imagem agora. Tente novamente em instantes.")
 
     elif texto_recebido == "2":
         resposta = (
