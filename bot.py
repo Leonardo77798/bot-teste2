@@ -9,6 +9,9 @@ EVOLUTION_URL = os.environ.get("EVOLUTION_URL", "").rstrip("/")
 EVOLUTION_APIKEY = os.environ.get("EVOLUTION_APIKEY", "")
 INSTANCE_NAME = os.environ.get("INSTANCE_NAME", "bot_teste")
 
+# Link público da sua imagem tabela.jpeg na Vercel
+URL_TABELA_VALORES = "https://vercel.app"
+
 # Memória temporária para evitar processar o mesmo ID de mensagem duas vezes
 mensagens_processadas = set()
 
@@ -29,6 +32,27 @@ def enviar_mensagem(numero, texto):
         print(f"Erro ao enviar mensagem: {e}")
         return 500, str(e)
 
+def enviar_imagem(numero, url_imagem, legenda=""):
+    url = f"{EVOLUTION_URL}/message/sendMedia/{INSTANCE_NAME}"
+    headers = {
+        "apikey": EVOLUTION_APIKEY,
+        "Content-Type": "application/json"
+    }
+    payload = {
+        "number": numero,
+        "mediatype": "image",
+        "mimetype": "image/jpeg",
+        "caption": legenda,
+        "media": url_imagem,
+        "fileName": "tabela.jpeg"
+    }
+    try:
+        response = requests.post(url, json=payload, headers=headers, timeout=15)
+        return response.status_code, response.text
+    except Exception as e:
+        print(f"Erro ao enviar imagem: {e}")
+        return 500, str(e)
+
 @app.route("/", methods=["GET"])
 def home():
     return "Bot WhatsApp Online!", 200
@@ -39,7 +63,6 @@ def webhook():
     if not data:
         return jsonify({"status": "empty"}), 200
 
-    # Verifica se o evento é de nova mensagem
     evento = data.get("event")
     if evento != "messages.upsert" and evento != "MESSAGES_UPSERT":
         return jsonify({"status": "ignored_event"}), 200
@@ -47,17 +70,17 @@ def webhook():
     dados = data.get("data", {})
     key = dados.get("key", {})
     
-    # 1. Ignora mensagens enviadas pelo próprio número do bot (evita loop/duplicação)
+    # 1. Ignora mensagens enviadas pelo próprio bot
     if key.get("fromMe", False):
         return jsonify({"status": "ignored_from_me"}), 200
 
     remote_jid = key.get("remoteJid", "")
     
-    # 2. Ignora grupos (@g.us) e status do WhatsApp (status@broadcast)
+    # 2. Ignora grupos e status
     if "@g.us" in remote_jid or "status@broadcast" in remote_jid or not remote_jid:
         return jsonify({"status": "ignored_group_or_status"}), 200
 
-    # 3. Evita responder a mesma mensagem duplicada pelo webhook
+    # 3. Trava contra mensagens duplicadas
     msg_id = key.get("id")
     if msg_id in mensagens_processadas:
         return jsonify({"status": "already_processed"}), 200
@@ -67,7 +90,6 @@ def webhook():
         if len(mensagens_processadas) > 500:
             mensagens_processadas.clear()
 
-    # Extrai o texto recebido (suporta mensagem comum ou resposta/extendida)
     message_obj = dados.get("message", {})
     texto_recebido = (
         message_obj.get("conversation") or
@@ -78,20 +100,16 @@ def webhook():
     if not texto_recebido:
         return jsonify({"status": "no_text"}), 200
 
-    # Extrai apenas o número do cliente
     numero_cliente = remote_jid.split("@")[0]
 
     # Lógica do Menu de Atendimento
     if texto_recebido == "1":
-        resposta = (
-            "💅 *Tabela de Serviços e Valores:*\n\n"
-            "• Mão simples: R$ 25,00\n"
-            "• Pé simples: R$ 30,00\n"
-            "• Pé e Mão: R$ 50,00\n"
-            "• Alongamento em Gel: R$ 110,00\n"
-            "• Esmaltação em Gel: R$ 65,00\n\n"
-            "Digite *0* para voltar ao menu inicial."
+        legenda_tabela = (
+            "💅 *Confira nossa tabela de serviços e valores!*\n\n"
+            "Digite *2* para agendar seu horário ou *0* para voltar ao menu inicial."
         )
+        enviar_imagem(numero_cliente, URL_TABELA_VALORES, legenda_tabela)
+
     elif texto_recebido == "2":
         resposta = (
             "📅 *Agendamento de Horário:*\n\n"
@@ -101,14 +119,20 @@ def webhook():
             "3. Melhor dia e horário para você\n\n"
             "Já vamos confirmar sua vaga! ✨"
         )
+        enviar_mensagem(numero_cliente, resposta)
+
     elif texto_recebido == "3":
         resposta = (
             "📍 *Endereço e Horário de Funcionamento:*\n\n"
             "Atendemos de Terça a Sábado, das 09h às 19h.\n"
             "Para falar diretamente com a atendente, digite *4*."
         )
+        enviar_mensagem(numero_cliente, resposta)
+
     elif texto_recebido == "4":
         resposta = "👩‍💻 Aguarde um instante! Em breve uma atendente vai responder você por aqui."
+        enviar_mensagem(numero_cliente, resposta)
+
     else:
         resposta = (
             "Olá! Bem-vinda ao *Salão Marcielle Nascimento* 💅✨\n\n"
@@ -118,8 +142,8 @@ def webhook():
             "*3* - Endereço e horário de funcionamento\n"
             "*4* - Falar com atendente"
         )
+        enviar_mensagem(numero_cliente, resposta)
 
-    enviar_mensagem(numero_cliente, resposta)
     return jsonify({"status": "success"}), 200
 
 if __name__ == "__main__":
