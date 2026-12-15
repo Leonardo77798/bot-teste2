@@ -4,86 +4,123 @@ from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-EVOLUTION_URL = (os.environ.get("EVOLUTION_URL") or "").rstrip("/")
-EVOLUTION_APIKEY = os.environ.get("EVOLUTION_APIKEY") or ""
-INSTANCE_NAME = os.environ.get("INSTANCE_NAME") or ""
+# Variáveis de ambiente configuradas na Vercel
+EVOLUTION_URL = os.environ.get("EVOLUTION_URL", "").rstrip("/")
+EVOLUTION_APIKEY = os.environ.get("EVOLUTION_APIKEY", "")
+INSTANCE_NAME = os.environ.get("INSTANCE_NAME", "bot_teste")
 
-MENU_TEXTO = (
-    "--------------------------------------\n"
-    "1- Tabela de Valores\n"
-    "2- Consultar horários disponíveis\n"
-    "3- Agendar um horário\n"
-    "4- Endereço e formas de pagamento\n"
-    "5- Falar com atendente\n"
-    "0- Sair / Encerrar atendimento\n"
-    "--------------------------------------\n"
-    "Digite o número da opção desejada:"
-)
+# Memória temporária para evitar processar o mesmo ID de mensagem duas vezes
+mensagens_processadas = set()
 
-def enviar_whatsapp(numero, texto):
+def enviar_mensagem(numero, texto):
     url = f"{EVOLUTION_URL}/message/sendText/{INSTANCE_NAME}"
     headers = {
         "apikey": EVOLUTION_APIKEY,
-        "Content-Type": "application/json",
-        "ngrok-skip-browser-warning": "true"
+        "Content-Type": "application/json"
     }
     payload = {
         "number": numero,
         "text": texto
     }
-    resp = requests.post(url, json=payload, headers=headers, timeout=10)
-    print("Status envio Evolution:", resp.status_code, resp.text)
+    try:
+        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        return response.status_code, response.text
+    except Exception as e:
+        print(f"Erro ao enviar mensagem: {e}")
+        return 500, str(e)
 
 @app.route("/", methods=["GET"])
 def home():
-    return "Bot do Salão Marcielle Nascimento está online!"
+    return "Bot WhatsApp Online!", 200
 
 @app.route("/webhook", methods=["POST"])
 def webhook():
-    dados = request.get_json(silent=True) or {}
+    data = request.json
+    if not data:
+        return jsonify({"status": "empty"}), 200
 
-    if dados.get("event") == "messages.upsert":
-        data = dados.get("data", {})
-        key = data.get("key", {})
+    # Verifica se o evento é de nova mensagem
+    evento = data.get("event")
+    if evento != "messages.upsert" and evento != "MESSAGES_UPSERT":
+        return jsonify({"status": "ignored_event"}), 200
 
-        if key.get("fromMe"):
-            return jsonify({"status": "ignored"}), 200
+    dados = data.get("data", {})
+    key = dados.get("key", {})
+    
+    # 1. Ignora mensagens enviadas pelo próprio número do bot (evita loop/duplicação)
+    if key.get("fromMe", False):
+        return jsonify({"status": "ignored_from_me"}), 200
 
-        remote_jid = key.get("remoteJid", "")
-        if "@g.us" in remote_jid:
-            return jsonify({"status": "group_ignored"}), 200
+    remote_jid = key.get("remoteJid", "")
+    
+    # 2. Ignora grupos (@g.us) e status do WhatsApp (status@broadcast)
+    if "@g.us" in remote_jid or "status@broadcast" in remote_jid or not remote_jid:
+        return jsonify({"status": "ignored_group_or_status"}), 200
 
-        numero_cliente = remote_jid.split("@")[0]
-        msg_obj = data.get("message") or {}
-        mensagem = (
-            msg_obj.get("conversation")
-            or msg_obj.get("extendedTextMessage", {}).get("text")
-            or ""
-        ).strip()
+    # 3. Evita responder a mesma mensagem duplicada pelo webhook
+    msg_id = key.get("id")
+    if msg_id in mensagens_processadas:
+        return jsonify({"status": "already_processed"}), 200
+    
+    if msg_id:
+        mensagens_processadas.add(msg_id)
+        if len(mensagens_processadas) > 500:
+            mensagens_processadas.clear()
 
-        if not mensagem:
-            return jsonify({"status": "empty_message"}), 200
+    # Extrai o texto recebido (suporta mensagem comum ou resposta/extendida)
+    message_obj = dados.get("message", {})
+    texto_recebido = (
+        message_obj.get("conversation") or
+        message_obj.get("extendedTextMessage", {}).get("text") or
+        ""
+    ).strip().lower()
 
-        if mensagem.isdigit():
-            num_chave = int(mensagem)
-            if num_chave == 1:
-                resposta = "TABELA DE VALORES\n(Aqui será enviada a lista de preços)"
-            elif num_chave == 2:
-                resposta = "Horários disponíveis:\nQuinta: 14h e 16h\nSexta: 09h e 15h"
-            elif num_chave == 3:
-                resposta = "Agendado! Em breve confirmaremos os detalhes."
-            elif num_chave == 4:
-                resposta = "Salão Marcielle Nascimento\nFormas de pagamento: dinheiro, cartão e pix"
-            elif num_chave == 5:
-                resposta = "Em alguns minutos a Marcielle vai entrar em contato com você."
-            elif num_chave == 0:
-                resposta = "Atendimento encerrado, até logo!"
-            else:
-                resposta = f"Você digitou uma opção inválida.\n\n{MENU_TEXTO}"
-        else:
-            resposta = f"Olá! Bem-vindo(a) ao Salão Marcielle Nascimento.\n\n{MENU_TEXTO}"
+    if not texto_recebido:
+        return jsonify({"status": "no_text"}), 200
 
-        if numero_cliente:
-            enviar_whatsapp(numero_cliente, resposta)
+    # Extrai apenas o número do cliente
+    numero_cliente = remote_jid.split("@")[0]
 
-    return jsonify({"status": "ok"}), 200
+    # Lógica do Menu de Atendimento
+    if texto_recebido == "1":
+        resposta = (
+            "💅 *Tabela de Serviços e Valores:*\n\n"
+            "• Mão simples: R$ 25,00\n"
+            "• Pé simples: R$ 30,00\n"
+            "• Pé e Mão: R$ 50,00\n"
+            "• Alongamento em Gel: R$ 110,00\n"
+            "• Esmaltação em Gel: R$ 65,00\n\n"
+            "Digite *0* para voltar ao menu inicial."
+        )
+    elif texto_recebido == "2":
+        resposta = (
+            "📅 *Agendamento de Horário:*\n\n"
+            "Para agendar, me informe por favor:\n"
+            "1. Seu nome\n"
+            "2. Qual serviço deseja\n"
+            "3. Melhor dia e horário para você\n\n"
+            "Já vamos confirmar sua vaga! ✨"
+        )
+    elif texto_recebido == "3":
+        resposta = (
+            "📍 *Endereço e Horário de Funcionamento:*\n\n"
+            "Atendemos de Terça a Sábado, das 09h às 19h.\n"
+            "Para falar diretamente com a atendente, digite *4*."
+        )
+    elif texto_recebido == "4":
+        resposta = "👩‍💻 Aguarde um instante! Em breve uma atendente vai responder você por aqui."
+    else:
+        resposta = (
+            "Olá! Bem-vinda ao *Salão Marcielle Nascimento* 💅✨\n\n"
+            "Escolha uma das opções abaixo digitando apenas o número:\n\n"
+            "*1* - Ver serviços e valores\n"
+            "*2* - Agendar horário\n"
+            "*3* - Endereço e horário de funcionamento\n"
+            "*4* - Falar com atendente"
+        )
+
+    enviar_mensagem(numero_cliente, resposta)
+    return jsonify({"status": "success"}), 200
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
